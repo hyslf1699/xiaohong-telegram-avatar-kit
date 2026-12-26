@@ -3,6 +3,23 @@
 
 > 📓 **好回答记录本**：[好回答记录本.md](好回答记录本.md) · [制造方法](好回答记录本-制造方法.md) · [调试记录](调试记录-20261224.md)
 
+## 一分钟上手
+
+**这是什么**：把你的 Muse 个人助手接进 Telegram 的分身库。纯链接秒解析、闲聊秒回、真干活才叫醒本体——能用死代码解决的，绝不叫醒 AI。
+
+**适合谁**：有 Muse、想在 Telegram 里随时使唤自己助手的人；想给朋友开客人权限、又不想交出记忆和档案的人。
+
+**三步装**：
+1. 用 @BotFather 建一个 Telegram 机器人，拿到令牌（只填安全页面，别发聊天）。
+2. 把下面「One-prompt setup」整段发给你的 Muse，它会接好桥、认你的 chat id、发测试消息。
+3. 在 Telegram 给机器人发一条链接或一句话，收到回复就是通了。
+
+**需要什么**：Muse 账号、Telegram 账号、Linux + Python 3.10+。闲聊秒回可选接一个免费模型额度（如豆包/Groq），不接也能用本体。
+
+![架构图：Telegram 消息经桥分流到豆包秒回、解析流水线、小红本体](docs/architecture.png)
+
+---
+
 **Measured, not promised:** first signal (👀 + live thinking draft) median **0.77s** on the maintainer's live install (n=13, p95 0.90s); wake latency mean **2.37s → 0.18s** (p95 4.76s → 0.70s, simulated 5s hook scheduler); **931 tests**; duplicate-suppressed final delivery; crash recovery **600/1800s by default, ~30s with opt-in tuning**. Arabic, English and Persian complete (74/74 each).
 
 Connect your **Meta Muse** assistant to Telegram through your own bot, so you can chat with Muse from Telegram — with your full memory, files, goals, and tools — not just a bare LLM.
