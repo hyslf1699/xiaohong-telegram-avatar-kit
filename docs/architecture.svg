@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="serif">
+<rect width="1600" height="1000" fill="#faf6ee"/>
+<text x="80" y="110" font-size="56" fill="#2d2a24">小红 Telegram 分身 · 架构</text>
+<line x1="80" y1="150" x2="1520" y2="150" stroke="#b4965a" stroke-width="2"/>
+<g fill="#fffdf8" stroke-width="3">
+<rect x="80" y="230" width="380" height="240" rx="24" stroke="#2d2a24"/>
+<rect x="610" y="230" width="380" height="240" rx="24" stroke="#b4965a"/>
+<rect x="1140" y="200" width="380" height="180" rx="24" stroke="#5a7846"/>
+<rect x="1140" y="420" width="380" height="180" rx="24" stroke="#aa503c"/>
+<rect x="1140" y="640" width="380" height="180" rx="24" stroke="#2d2a24"/>
+</g>
+<g font-size="38">
+<text x="110" y="300" fill="#2d2a24">Telegram 消息</text>
+<text x="640" y="300" fill="#b4965a">桥 · 分流</text>
+<text x="1170" y="270" fill="#5a7846">① 豆包秒回</text>
+<text x="1170" y="490" fill="#aa503c">② 解析流水线</text>
+<text x="1170" y="710" fill="#2d2a24">③ 小红本体</text>
+</g>
+<g font-size="30" fill="#2d2a24">
+<text x="110" y="360">你发链接 / 聊天 / 语音</text><text x="110" y="410">客人白名单分级</text>
+<text x="640" y="360">每 5 秒收消息</text><text x="640" y="410">判断走哪一档</text>
+<text x="1170" y="325">闲聊 3 秒回，不叫醒本体</text>
+<text x="1170" y="545">纯链接秒解析 · 25 平台</text>
+<text x="1170" y="765">记忆 · 工具 · 双脑把关</text>
+</g>
+<line x1="460" y1="350" x2="600" y2="350" stroke="#b4965a" stroke-width="3"/>
+<polygon points="610,350 585,338 585,362" fill="#b4965a"/>
+<line x1="990" y1="350" x2="1140" y2="290" stroke="#b4965a" stroke-width="3"/>
+<line x1="990" y1="350" x2="1140" y2="510" stroke="#b4965a" stroke-width="3"/>
+<line x1="990" y1="350" x2="1140" y2="730" stroke="#b4965a" stroke-width="3"/>
+<text x="80" y="920" font-size="36" fill="#5a7846">能用死代码解决的，绝不叫醒 AI</text>
+<text x="1380" y="950" font-size="28" fill="#aa503c">小权亲算</text>
+</svg>

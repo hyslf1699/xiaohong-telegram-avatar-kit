@@ -16,7 +16,7 @@
 
 **需要什么**：Muse 账号、Telegram 账号、Linux + Python 3.10+。闲聊秒回可选接一个免费模型额度（如豆包/Groq），不接也能用本体。
 
-![架构图：Telegram 消息经桥分流到豆包秒回、解析流水线、小红本体](docs/architecture.png)
+![架构图：Telegram 消息经桥分流到豆包秒回、解析流水线、小红本体](docs/architecture.svg)
 
 ---
 
