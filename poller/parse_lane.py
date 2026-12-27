@@ -25,6 +25,7 @@ DOMAINS = (
     "coolapk.com", "pipix.com", "izuiyou.com", "xiaoheihe.cn",
     "snapchat.com", "douban.com", "bgm.tv", "bangumi.tv",
     "toutiao.com", "medium.com", "jandan.net", "t.me", "telegram.me",
+    "xiaoyuzhoufm.com",
 )
 QIUYUANTU_FIRST = ("douyin.com", "iesdouyin.com", "xiaohongshu.com",
                    "xhslink.com", "bilibili.com", "b23.tv",
@@ -125,7 +126,8 @@ def eligible(payload):
         return None
     if payload.get("kind") != "message" or payload.get("origin") != "typed_text":
         return None
-    if payload.get("command_class") != "message" or payload.get("chat_type") != "private":
+    if payload.get("command_class") != "message" or payload.get(
+            "chat_type") not in ("private", "group", "supergroup"):
         return None
     text = payload.get("text") or ""
     urls = URL_RE.findall(text)
@@ -195,6 +197,16 @@ def _cache_get(runtime_dir, url):
         return json.load(open(_cache_path(runtime_dir))).get(url)
     except Exception:
         return None
+
+
+def _is_cover_only(url, title, media):
+    """视频号只拿到封面是失败结果，不能当成功缓存（2026-12-28 踩坑：
+    失败那次的封面被缓存，之后重发永远命中旧封面，像一直解析不了）。"""
+    if "weixin.qq.com" not in url:
+        return False
+    if "未返回可下载视频" in (title or ""):
+        return True
+    return bool(media) and all(m.get("type") == "photo" for m in media)
 
 
 def _cache_put(runtime_dir, url, entry):
@@ -431,6 +443,122 @@ def _tg_embed(url, outdir):
     return text.strip(), files, direct
 
 
+
+def _podcast_xiaoyuzhou(chat_id, url, outdir, runtime_dir, log):
+    """小宇宙播客解析：抓单集页 HTML，扒 og 标题/简介/封面 +
+    页面内嵌的 m4a 音频直链 + 时长。50MB 内直接发音频文件，
+    超限给直链按钮（同超大文件规矩）。"""
+    import html as _html
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14) "
+                      "AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"})
+    page = urllib.request.urlopen(req, timeout=30).read().decode(
+        "utf-8", "ignore")
+    def _og(prop):
+        m = re.search(r'og:%s" content="([^"]+)' % prop, page)
+        return _html.unescape(m.group(1)).strip() if m else ""
+    title = _og("title")
+    desc = _og("description")
+    cover = _og("image")
+    m = re.search(r'https://media\.xyzcdn\.net/[^" ]+\.m4a', page)
+    if not m:
+        raise RuntimeError("页面里没找到音频直链")
+    audio_url = m.group(0)
+    dm = re.search(r'"duration":(\d+)', page)
+    duration = int(dm.group(1)) if dm else 0
+    size = 0
+    try:
+        head = urllib.request.urlopen(
+            urllib.request.Request(audio_url, method="HEAD"),
+            timeout=20)
+        size = int(head.headers.get("Content-Length") or 0)
+    except Exception:
+        pass
+    mins = duration // 60
+    caption = ("🎙 %s\n⏱ 约%d分钟 · %.0fMB\n\n%s\n\n▎Source\n%s"
+               % (title, mins, size / 1048576, desc[:500], url))[:1000]
+    buttons = {"inline_keyboard": [[
+        {"text": "⬇️ 下载音频", "url": audio_url},
+        {"text": "🔗 原始链接", "url": url}]]}
+    # Episode cover (单集封面) differs from podcast album cover
+    # (专辑封面, the og:image). Send both, episode first.
+    ep_cover = ""
+    try:
+        nd = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+                       page, re.S)
+        if nd:
+            ep = (json.loads(nd.group(1)).get("props", {})
+                  .get("pageProps", {}).get("episode", {}))
+            ep_cover = ((ep.get("image") or {}).get("picUrl") or "")
+            album = (((ep.get("podcast") or {}).get("image") or {})
+                     .get("picUrl") or "")
+            if album:
+                cover = album
+    except Exception:
+        pass
+    main_cover = ep_cover or cover
+    if main_cover:
+        try:
+            telegram.call("sendPhoto", {
+                "chat_id": chat_id, "photo": main_cover,
+                "caption": caption, "reply_markup": buttons})
+        except Exception:
+            telegram.send_text(chat_id, caption, markup=buttons)
+    else:
+        telegram.send_text(chat_id, caption, markup=buttons)
+    if ep_cover and cover and ep_cover != cover:
+        try:
+            telegram.call("sendPhoto", {
+                "chat_id": chat_id, "photo": cover,
+                "caption": "💿 专辑封面"})
+        except Exception:
+            pass
+    # Full Show Notes text lives in the page's __NEXT_DATA__ JSON.
+    shownotes = ""
+    try:
+        nd = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>',
+                       page, re.S)
+        if nd:
+            data = json.loads(nd.group(1))
+            found = []
+            def _walk(o):
+                if isinstance(o, dict):
+                    for k, v in o.items():
+                        if k == "shownotes" and isinstance(v, str):
+                            found.append(v)
+                        else:
+                            _walk(v)
+                elif isinstance(o, list):
+                    for v in o:
+                        _walk(v)
+            _walk(data)
+            if found:
+                raw = max(found, key=len)
+                raw = re.sub(r"</p>|<br\s*/?>", "\n", raw)
+                raw = re.sub(r"<[^>]+>", "", raw)
+                shownotes = _html.unescape(raw)
+                shownotes = re.sub(r"\n{3,}", "\n\n", shownotes).strip()
+    except Exception as exc:  # noqa: BLE001
+        log(f"podcast shownotes failed: {exc}")
+    if shownotes:
+        text = "📝 Show Notes\n\n" + shownotes
+        for i in range(0, len(text), 3400):
+            telegram.send_text(chat_id, text[i:i + 3400])
+    if size and size <= 48 * 1024 * 1024:
+        path = _download(audio_url, os.path.join(outdir, "podcast.m4a"))
+        telegram.call_multipart(
+            "sendAudio",
+            {"chat_id": chat_id, "title": title[:64],
+             "duration": duration},
+            "audio", path, timeout=300)
+    elif size:
+        telegram.send_text(
+            chat_id,
+            "此音频 %.0fMB，超过 Telegram 限制，点上面「⬇️ 下载音频」"
+            "按钮在浏览器打开并保存 ⬇️⬇️⬇️" % (size / 1048576))
+    log(f"parse lane podcast ok {url} size={size}")
+    return title
+
 def _run(chat_id, message_id, url, runtime_dir, log):
     t0 = time.time()
     outdir = os.path.join(runtime_dir, "outbox", f"parse-{chat_id}-{message_id}-{int(time.time() * 1000)}")
@@ -440,6 +568,10 @@ def _run(chat_id, message_id, url, runtime_dir, log):
     except Exception:
         pass
     cached = _cache_get(runtime_dir, _cache_key(url))
+    if cached and _is_cover_only(url, cached.get("title"),
+                                  cached.get("media")):
+        log(f"parse lane stale cover-only cache ignored {url}")
+        cached = None
     if cached:
         try:
             if cached.get("text_only"):
@@ -457,7 +589,9 @@ def _run(chat_id, message_id, url, runtime_dir, log):
         except Exception:
             pass
     errors = []
-    if _domain(url) in ("t.me", "telegram.me"):
+    if _domain(url).endswith("xiaoyuzhoufm.com"):
+        engines = ["podcast"]
+    elif _domain(url) in ("t.me", "telegram.me"):
         engines = ["tgembed"]
     elif any(d in _domain(url) for d in ("douyin", "xiaohongshu", "xhslink")):
         engines = ["parsehub", "qiuyuantu"]
@@ -472,6 +606,12 @@ def _run(chat_id, message_id, url, runtime_dir, log):
         direct_url = None
         audio_src = None
         try:
+            if engine == "podcast":
+                _podcast_xiaoyuzhou(chat_id, url, outdir, runtime_dir, log)
+                telegram.send_text(
+                    chat_id,
+                    f"✅ 解析好了，用时 {time.time()-t0:.0f} 秒")
+                return
             if engine == "tgembed":
                 text, files, direct_url = _tg_embed(url, outdir)
                 title = (text + "\n\n▎Source\n" + url) if text else "▎Source\n" + url
@@ -596,7 +736,7 @@ def _run(chat_id, message_id, url, runtime_dir, log):
             n, cache_media = _send_files(
                 chat_id, files, (title or "解析好了")[:900],
                 direct_url=direct_url, orig_url=url)
-            if cache_media:
+            if cache_media and not _is_cover_only(url, title, cache_media):
                 _cache_put(runtime_dir, _cache_key(url),
                            {"title": title or "", "media": cache_media,
                             "direct_url": direct_url})

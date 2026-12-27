@@ -500,7 +500,10 @@ def _run(chat_id, message_id, url, runtime_dir, log, is_owner=False):
         except Exception as e:  # noqa: BLE001
             log(f"yuanbao original failed, fallback anonymous: {e}")
     errors = []
-    if _domain(url) in ("t.me", "telegram.me"):
+    if _domain(url) in ("weixin.qq.com", "channels.weixin.qq.com"):
+        # 视频号 parsehub 必报需元宝登录、纯浪费时间，只走求原图+多家比档重试。
+        engines = ["qiuyuantu"]
+    elif _domain(url) in ("t.me", "telegram.me"):
         engines = ["tgembed"]
     elif any(d in _domain(url) for d in ("douyin", "xiaohongshu", "xhslink")):
         engines = ["parsehub", "qiuyuantu"]
@@ -688,9 +691,23 @@ def _run(chat_id, message_id, url, runtime_dir, log, is_owner=False):
             chat_id, f"✅ 读好了，纯文字，用时 {time.time()-t0:.0f} 秒")
         log(f"parse lane ok text-only {url}")
         return
+    if _domain(url) in ("weixin.qq.com", "channels.weixin.qq.com"):
+        hint = ("\n\n不是链接的问题：视频号匿名解析靠两家公开接口，"
+                "它们背后挂的元宝账号挂了就只剩封面（已自动重试两轮）。")
+        if is_owner:
+            try:
+                import yuanbao
+                if not yuanbao.configured(runtime_dir):
+                    hint += ("\n主人点菜单「🔑 元宝登录」配一次你自己的元宝登录态，"
+                             "以后视频号走原画档，不再看公开接口脸色。")
+            except Exception:
+                pass
+        else:
+            hint += "\n过会儿再发同一条，公开接口恢复就能出。"
+    else:
+        hint = "\n换完整分享链接再发我试试。"
     telegram.send_text(
-        chat_id, "这条没解析出来 😢\n" + "\n".join(errors)[:800]
-        + "\n换完整分享链接再发我试试。")
+        chat_id, "这条没解析出来 😢\n" + "\n".join(errors)[:800] + hint)
 
 
 def run_link(chat_id, message_id, url, runtime_dir, log=lambda t: None,

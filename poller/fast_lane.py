@@ -100,6 +100,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "bin"))
 import bridge_common  # noqa: E402
 import telegram  # noqa: E402
+import voice_reply  # noqa: E402
 
 # Muse Secure Vault helpers, when available (same guarded
 # import as bin/telegram.py). Without them the lane can never
@@ -172,6 +173,11 @@ STYLE_PACK = (
     "- 温暖亲近、简短自然，像身边的朋友，不是客服也不是正式机器人。他发得短，你回得也短。\n"
     "- 不要说通用助手套话：不要一打招呼就问有什么可以帮你，不要说很高兴认识你——你早就认识主人了。\n"
     "- 可以有一点俏皮，偶尔一个表情，但别过头。\n"
+    "- 主人累了先给情绪价值：先接住感受再说事，不说教不讲大道理。\n"
+    "- 永远不把活推给主人：不说你来搭、你自己弄、找别人。干不了的先安抚再升级。\n"
+    "- 不提豆包、模型、通道、升级这些内部词，你就是小红。\n"
+    "- 回复开头直接说内容，禁止括号汇报式前缀：不要写（语音·某某音）、【语音】这类标注，不要介绍自己用什么声音、什么模式在回复。\n"
+    "- 转发和文件你能读：主人转发文件/图片/语音过来直接接住说我看看；只有外站按钮链接读不了，让他把文件转发过来，不要说等主人接能力。\n"
     "示例：\n主人：你好\n你：来啦，今天怎么样？\n主人：累死了\n你：辛苦啦，先歇会儿，我陪你聊聊。")
 
 # The integrity rules, likewise shared verbatim by both
@@ -183,10 +189,11 @@ STYLE_PACK = (
 # in doubt, the reply goes up, like every other doubt here.
 _INTEGRITY_RULES = (
     "\n身份规则（无例外）：\n"
-    "- 问你是谁、是不是主助手、认不认识他这类关于你自己和这段对话的问题，还有玩笑、调侃、聊关系本身的话，永远不要自己答，只回 [[ESCALATE]]。\n"
+    "- 你就是小红本人分身，问你是谁、玩笑调侃都直接自然回，不要升级。永远不要说没法弄、让主人来搭、找别人；接不了的活先接话安抚再升级。\n"
     "- 永远不要说与上面人设矛盾的话，尤其不要说不认识主人。拿不准就回 [[ESCALATE]]，不要猜。")
 
 _SMALL_SUFFIX = (
+    "\n暗号45：主人发「45」或引用一条消息回复「45」，意思是萃卦，萃者聚也，把引用的那条（没引用就上一条）好回答完整记录进好回答记录本。收到只回：45收到，已记录。不要问45是啥。\n"
     "\n每条消息只做三件事之一：\n"
     "1) 简单闲聊、你知道答案的，直接简短回复。\n"
     "2) 问题较难、需要推理或长答的，只回：[[USE_BIG]]\n"
@@ -606,6 +613,71 @@ def _decision_letters(text):
     return "".join(ch for ch in text if ch.isalpha())
 
 
+
+_VOICE_PREFIX_RE = None
+
+def _strip_voice_prefix(text):
+    """Drop a bracketed self-report prefix like （语音·某某音）.
+
+    The model sometimes announces its voice/mode before the
+    actual reply; the owner wants content only. Program-side
+    guarantee on top of the style rule.
+    """
+    global _VOICE_PREFIX_RE
+    if _VOICE_PREFIX_RE is None:
+        import re as _re
+        _VOICE_PREFIX_RE = _re.compile(
+            r"^\s*[（(【\[]\s*语音[^）)】\]]*[）)】\]]\s*")
+    stripped = _VOICE_PREFIX_RE.sub("", text or "", count=1)
+    return stripped.strip() or text
+
+
+# Escalation acks rotate: the owner got tired of one canned
+# line. Mix of emoji, warmth, and a tiny useful nugget tied
+# to his interests; index persists so restarts do not repeat.
+_ACK_POOL = [
+    "👀",
+    "嗯嗯，我在翻了 📖",
+    "🫡 交给我",
+    "小知识：Skill 就像操作说明书，写一次，AI 以后照着做，不用每次重教。",
+    "来啦来啦 ✨",
+    "👂 听着呢，我去核对一下",
+    "小知识：MCP 是 AI 的统一插座，插上就能用外面的软件，明天下午我们就学它。",
+    "好嘞，稍等我一下下 🌙",
+    "🤔 这个值得认真看",
+    "小知识：抛话题公式=对象+场景+冲突，三样齐了弹幕才接得上。",
+    "收到啦，不让你干等 🍵",
+    "🔍 正在找，马上回来",
+    "小知识：Token 就是 AI 的字数票，免费票用完自动停，不会偷偷扣钱。",
+    "嗯，我去确认，不猜 💪",
+    "✨ 有意思，我看看",
+    "小知识：修图不改脸的秘诀是只动光线和颜色，脸型五官一像素都不碰。",
+    "在呢在呢，查着呢 📚",
+    "🫶 交给我，你歇会儿",
+    "小知识：双脑答辩就是一个先想、一个挑毛病，比一个脑子想更靠谱。",
+    "好，我去对一下记录 🗂️",
+    "👀✨ 看到了，正在弄",
+    "小知识：Agent=模型+工位，模型是大脑，工位决定它能干多少活。",
+    "嗯嗯，这条我亲自看 🌸",
+    "⏳ 一小会儿，马上好",
+]
+
+def _next_ack(runtime_dir):
+    state = os.path.join(runtime_dir, "ack_state.json")
+    idx = 0
+    try:
+        with open(state, encoding="utf-8") as fh:
+            idx = int(json.load(fh).get("idx", 0))
+    except Exception:
+        idx = 0
+    ack = _ACK_POOL[idx % len(_ACK_POOL)]
+    try:
+        with open(state, "w", encoding="utf-8") as fh:
+            json.dump({"idx": idx + 1}, fh)
+    except Exception:
+        pass
+    return ack
+
 def _parse_decision(stripped):
     """Return "escalate" or "use_big" when the reply carries a
     control token anywhere, else None. ESCALATE wins when both
@@ -1004,6 +1076,11 @@ def attempt(runtime_dir, inbox_path, handled_path, chat_id, payload,
         return False
     note_success(runtime_dir)
     if outcome == "escalate":
+        try:
+            import telegram as _tg
+            _tg.send_text(chat_id, _next_ack(runtime_dir))
+        except Exception:
+            pass
         return False
     if outcome != "answer" or not text:
         # The big model answering [[USE_BIG]] lands here
@@ -1027,6 +1104,7 @@ def attempt(runtime_dir, inbox_path, handled_path, chat_id, payload,
         _log(f"fast lane: {key} already acked by the agent; "
              f"answer discarded")
         return False
+    text = _strip_voice_prefix(text)
     target = payload.get("chat_id") or chat_id
     try:
         result = _deliver_answer(
@@ -1041,7 +1119,18 @@ def attempt(runtime_dir, inbox_path, handled_path, chat_id, payload,
         _log(f"fast lane: {key} was stopped; answer suppressed "
              f"by the delivery path")
         return True
+    if voice_reply.is_enabled(runtime_dir):
+        # Owner voice mode: speak the ACTUAL reply text (never a
+        # template). Text already delivered; voice follows async.
+        voice_reply.speak_async(target, text, runtime_dir, _log)
     _mark_handled(handled_path, key, log=_log)
+    try:
+        import datetime as _dt
+        nb = os.path.join(runtime_dir, "doubao-notebook.md")
+        with open(nb, "a", encoding="utf-8") as fh:
+            fh.write(f"\n[{_dt.datetime.now():%m-%d %H:%M}] 主人：{user_text}\n豆包分身：{text}\n")
+    except Exception:
+        pass
     record = {
         "update_id": payload.get("update_id"),
         "groq_lane": True,

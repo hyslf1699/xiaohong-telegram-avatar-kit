@@ -74,8 +74,15 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bridge_common  # noqa: E402
 import fast_lane  # noqa: E402
-import parse_lane  # noqa: E402
+import parse_lane
+import voice_lane  # noqa: E402
 import guide_lane  # noqa: E402
+import bailian_lane  # noqa: E402
+import whitelist_lane  # noqa: E402
+import toolbox_lane  # noqa: E402
+import record45_lane  # noqa: E402
+import group_lane  # noqa: E402
+import phone_lookup_lane  # noqa: E402
 import telegram  # noqa: E402
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1393,7 +1400,7 @@ def signal_message(chat_id, message_id, runtime_dir, log_path,
     reaction_thread.start()
     if not with_placeholder:
         reaction_thread.join(timeout=12)
-    if with_placeholder:
+    if False and with_placeholder:  # draft disabled: locks owner input
         # First choice: a rich draft carrying the thinking
         # status lines (see THINKING_LINES). The worker streams
         # into this same draft_id and finalizes with
@@ -1448,7 +1455,7 @@ def signal_message(chat_id, message_id, runtime_dir, log_path,
                          f"thinking placeholder failed for {key}: "
                          f"{exc}")
     reaction_thread.join(timeout=12)
-    start_detached("typing_keeper.py", chat_id, key, runtime_dir, log_path)
+    # typing keeper disabled: owner wants free input while waiting
     start_detached("stuck_watchdog.py", chat_id, key, runtime_dir, log_path)
 
 
@@ -1911,14 +1918,48 @@ def _run_loop(args, config_path, state_path, inbox_path, log_path,
             if new_offset == offset and updates:
                 log_line(log_path,
                          "updates without update_id; not advancing offset")
+            # Group traffic is a public lane of its own: it never
+            # enters the owner inbox (no private memory in a group)
+            # and never reaches the private guest lane. The owner
+            # enables a group in-group; enabled groups get a reply
+            # to every human text message.
+            for upd in updates:
+                _cb = upd.get("callback_query") or {}
+                if str(_cb.get("data") or "").startswith("gauth:"):
+                    try:
+                        group_lane.handle_approval(
+                            upd, chat_id, runtime_dir,
+                            log=lambda text: log_line(log_path, text))
+                    except Exception as exc:  # noqa: BLE001
+                        log_line(log_path, f"group approval error: {exc}")
+            for upd in updates:
+                if group_lane.is_group_update(upd):
+                    try:
+                        group_lane.handle_update(
+                            upd, chat_id, runtime_dir, handled_path,
+                            log=lambda text: log_line(log_path, text))
+                    except Exception as exc:  # noqa: BLE001
+                        log_line(log_path, f"group lane error: {exc}")
             owner_updates = []
             owner_payloads = []
             for upd in updates:
+                if group_lane.is_group_update(upd):
+                    continue
                 kind, payload = bridge_common.classify(
                     upd, chat_id, allow_groups=args.allow_groups)
                 if kind is not None:
                     owner_updates.append(upd)
                     owner_payloads.append((upd, payload))
+            for upd in updates:
+                if group_lane.is_group_update(upd):
+                    continue
+                if upd not in owner_updates:
+                    try:
+                        whitelist_lane.handle_update(
+                            upd, chat_id, runtime_dir, handled_path,
+                            log=lambda text: log_line(log_path, text))
+                    except Exception as exc:  # noqa: BLE001
+                        log_line(log_path, f"whitelist lane error: {exc}")
             if owner_updates:
                 if not append_inbox(inbox_path, owner_updates):
                     heartbeat["errors"] += 1
@@ -2030,12 +2071,42 @@ def _run_loop(args, config_path, state_path, inbox_path, log_path,
                         and not seen_recent:
                     continue
                 try:
-                    if guide_lane.attempt(
+                    if record45_lane.attempt(
+                            runtime_dir, handled_path, inbox_path,
+                            chat_id, payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif whitelist_lane.owner_command(
+                            runtime_dir, handled_path, chat_id,
+                            payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif phone_lookup_lane.attempt(
+                            runtime_dir, handled_path, chat_id,
+                            payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif toolbox_lane.attempt(
+                            runtime_dir, handled_path, chat_id,
+                            payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif guide_lane.attempt(
+                            runtime_dir, handled_path, chat_id,
+                            payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif voice_lane.attempt(
                             runtime_dir, handled_path, chat_id,
                             payload,
                             log=lambda text: log_line(log_path, text)):
                         fast_answered.add(_payload_key(payload))
                     elif parse_lane.attempt(
+                            runtime_dir, handled_path, chat_id,
+                            payload,
+                            log=lambda text: log_line(log_path, text)):
+                        fast_answered.add(_payload_key(payload))
+                    elif bailian_lane.attempt(
                             runtime_dir, handled_path, chat_id,
                             payload,
                             log=lambda text: log_line(log_path, text)):
