@@ -21,15 +21,98 @@ DOMAINS = (
     "x.com", "weibo.com", "weibo.cn", "kuaishou.com", "zhihu.com",
     "instagram.com", "tiktok.com", "threads.net", "facebook.com",
     "tieba.baidu.com", "mp.weixin.qq.com", "channels.weixin.qq.com",
+    "weixin.qq.com",
     "coolapk.com", "pipix.com", "izuiyou.com", "xiaoheihe.cn",
     "snapchat.com", "douban.com", "bgm.tv", "bangumi.tv",
-    "toutiao.com", "medium.com", "jandan.net",
+    "toutiao.com", "medium.com", "jandan.net", "t.me", "telegram.me",
 )
 QIUYUANTU_FIRST = ("douyin.com", "iesdouyin.com", "xiaohongshu.com",
                    "xhslink.com", "bilibili.com", "b23.tv",
-                   "youtube.com", "youtu.be", "twitter.com", "x.com")
+                   "youtube.com", "youtu.be", "twitter.com", "x.com",
+                   "weixin.qq.com", "channels.weixin.qq.com")
 URL_RE = re.compile(r"https?://[^\s]+")
 HOME = os.path.expanduser("~")
+
+
+def _cache_key(url):
+    """剪掉分享追踪尾巴：X/Twitter 帖子链接只留到帖子号，
+    同条帖子不同人分享命中同一份缓存。"""
+    m = re.match(r"(https?://(?:www\.)?(?:x|twitter)\.com/[^/]+/status/\d+)", url)
+    return m.group(1) if m else url
+
+
+def _buttons(direct_url=None, orig_url=None, audio_id=None):
+    """学 Douyin Downloader 的按钮排布：音频整行在上，
+    下载最高画质/原始链接两个外链按钮并排在下。"""
+    rows = []
+    if audio_id:
+        rows.append([{"text": "🎵 音频",
+                      "callback_data": f"paudio:{audio_id}"}])
+    row = []
+    if direct_url:
+        row.append({"text": "⬇️ 下载最高画质", "url": direct_url})
+    if orig_url:
+        row.append({"text": "🔗 原始链接", "url": orig_url})
+    if row:
+        rows.append(row)
+    return {"inline_keyboard": rows} if rows else None
+
+
+def _register_audio(runtime_dir, src, title):
+    """登记音频按钮的来源（本地文件或直链），返回短 id。"""
+    aid = str(int(time.time() * 1000))[-10:]
+    path = os.path.join(runtime_dir, "parse_audio.json")
+    try:
+        data = json.load(open(path))
+    except Exception:
+        data = {}
+    data[aid] = {"src": src, "title": (title or "音频")[:120]}
+    if len(data) > 100:
+        data = dict(list(data.items())[-100:])
+    try:
+        json.dump(data, open(path, "w"))
+    except Exception:
+        return None
+    return aid
+
+
+def handle_audio_callback(runtime_dir, chat_id, audio_id, log=lambda t: None):
+    """点「🎵 音频」：ffmpeg 抽音频发回，超限降码率。"""
+    try:
+        entry = json.load(open(os.path.join(
+            runtime_dir, "parse_audio.json"))).get(audio_id)
+    except Exception:
+        entry = None
+    if not entry:
+        telegram.send_text(chat_id, "这条音频登记过期了，把链接再发我一次。")
+        return
+    src, title = entry["src"], entry.get("title") or "音频"
+    outdir = os.path.join(runtime_dir, "outbox", f"paudio-{audio_id}")
+    os.makedirs(outdir, exist_ok=True)
+    out = os.path.join(outdir, "audio.mp3")
+    try:
+        telegram.send_text(chat_id, "🎵 抽音频中…")
+        for args in (["-q:a", "2"], ["-b:a", "64k"]):
+            subprocess.run(
+                ["ffmpeg", "-y", "-i", src, "-vn", "-codec:a",
+                 "libmp3lame", *args, out],
+                capture_output=True, timeout=600, check=True)
+            if os.path.getsize(out) <= 49 * 1024 * 1024:
+                break
+        telegram.call_multipart(
+            "sendAudio", {"chat_id": chat_id, "title": title[:64]},
+            "audio", out, timeout=300)
+        log(f"parse audio ok {audio_id}")
+    except Exception as e:  # noqa: BLE001
+        log(f"parse audio failed {audio_id}: {e}")
+        telegram.send_text(chat_id, "音频没抽出来 😢 把链接再发我试试。")
+
+
+def _send_notice(chat_id, text, buttons=None):
+    if buttons:
+        telegram.send_text(chat_id, text, markup=buttons)
+    else:
+        telegram.send_text(chat_id, text)
 
 
 def _domain(url):
@@ -81,87 +164,357 @@ def _qiuyuantu(url, outdir):
     return data
 
 
-def _download(url, dest):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
+def _download(url, dest, referer=None):
+    # xhs CDN via proxy truncates urllib downloads mid-body (silently:
+    # read() just stops), and Range-resume still left 4/8 imgs short
+    # in testing 2026-12-25. Truncated PNG -> sendPhoto rejects ->
+    # document fallback -> no preview. curl gets complete files and
+    # --fail makes an incomplete transfer an error, never a bad file.
+    cmd = ["curl", "-sL", "--fail", "--retry", "5", "--retry-all-errors",
+           "--connect-timeout", "15", "--max-time", "300",
+           "-A", "Mozilla/5.0"]
+    if referer:
+        cmd += ["-e", referer]
+    cmd += ["-o", dest, url]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True, text=True, timeout=330)
+    if proc.returncode != 0 or not os.path.isfile(dest) \
+            or os.path.getsize(dest) == 0:
+        raise RuntimeError(
+            f"download failed rc={proc.returncode}: {proc.stderr[:200]}")
     return dest
 
 
-def _send_files(chat_id, files, caption):
-    sent = 0
-    for path in files[:10]:
-        if not os.path.isfile(path) or os.path.getsize(path) == 0:
-            continue
-        ext = os.path.splitext(path)[1].lower()
-        cap = caption if sent == 0 else None
-        if os.path.getsize(path) > 49 * 1024 * 1024:
-            telegram.send_text(
-                chat_id, f"文件 {os.path.getsize(path)//1048576}MB 超过 Telegram 机器人 50MB 上限，发不了原文件，需要我压缩或分段就说一声。")
-            continue
+def _cache_path(runtime_dir):
+    return os.path.join(runtime_dir, "parse_cache.json")
+
+
+def _cache_get(runtime_dir, url):
+    try:
+        return json.load(open(_cache_path(runtime_dir))).get(url)
+    except Exception:
+        return None
+
+
+def _cache_put(runtime_dir, url, entry):
+    try:
+        path = _cache_path(runtime_dir)
+        data = {}
         try:
-            if ext in (".jpg", ".jpeg", ".png", ".webp"):
-                telegram.send_photo(chat_id, path, caption=cap)
-            elif ext in (".mp4", ".mov", ".webm"):
-                telegram.call_multipart(
-                    "sendVideo", {"chat_id": chat_id,
-                                  **({"caption": cap} if cap else {})},
-                    "video", path, timeout=300)
-            else:
-                telegram.send_document(chat_id, path, caption=cap)
-            sent += 1
+            data = json.load(open(path))
+        except Exception:
+            pass
+        data[url] = entry
+        if len(data) > 300:
+            data = dict(list(data.items())[-300:])
+        json.dump(data, open(path, "w"))
+    except Exception:
+        pass
+
+
+def _adapt_image(path):
+    """ParseHubBot media_processing_unit lite: real-format detect,
+    non-jpeg -> jpeg, downscale >2560, recompress >9MB. Returns path."""
+    try:
+        with open(path, "rb") as fh:
+            magic = fh.read(12)
+        is_jpeg = magic[:3] == b"\xff\xd8\xff"
+        is_img = is_jpeg or magic[:8] == b"\x89PNG\r\n\x1a\n" or \
+            (magic[:4] == b"RIFF" and magic[8:12] == b"WEBP")
+        if not is_img:
+            return path
+        from PIL import Image
+        im = Image.open(path)
+        im.load()
+        big = max(im.size) > 2560 or os.path.getsize(path) > 9 * 1024 * 1024
+        if is_jpeg and not big:
+            return path
+        if max(im.size) > 2560:
+            im.thumbnail((2560, 2560))
+        conv = path + ".conv.jpg"
+        im.convert("RGB").save(conv, "JPEG", quality=88)
+        return conv
+    except Exception:
+        return path
+
+
+def _send_files(chat_id, files, caption, direct_url=None, orig_url=None):
+    """Returns (sent_count, cache_media) cache_media=[{type,file_id}]."""
+    flat = []
+    for path in files:
+        if os.path.isdir(path):
+            for root, _d, names in os.walk(path):
+                flat += [os.path.join(root, n) for n in sorted(names)]
+        else:
+            flat.append(path)
+    flat = [f for f in flat if os.path.isfile(f) and os.path.getsize(f) > 0][:20]
+    images, videos, others = [], [], []
+    for path in flat:
+        ext = os.path.splitext(path)[1].lower()
+        if ext in (".jpg", ".jpeg", ".png", ".webp"):
+            images.append(_adapt_image(path))
+        elif ext in (".mp4", ".mov", ".webm"):
+            videos.append(path)
+        else:
+            others.append(path)
+    sent, cache_media = 0, []
+    cap = (caption or "")[:900] or None
+    # Album first (ParseHubBot media_group): one grouped message.
+    if len(images) >= 2:
+        try:
+            results = telegram.send_album_groups(chat_id, images, caption=cap)
+            for r in results:
+                for m in (r.get("result") or []):
+                    if m.get("photo"):
+                        cache_media.append({"type": "photo",
+                                            "file_id": m["photo"][-1]["file_id"]})
+            sent += len(images)
+            images, cap = [], None
+        except Exception:
+            pass  # fall through to singles
+    for path in images:
+        try:
+            r = telegram.send_photo(chat_id, path, caption=cap)
+            ph = (r.get("result") or {}).get("photo")
+            if ph:
+                cache_media.append({"type": "photo", "file_id": ph[-1]["file_id"]})
         except Exception:
             telegram.send_document(chat_id, path, caption=cap)
-            sent += 1
-    return sent
+        sent += 1
+        cap = None
+    for path in videos:
+        if os.path.getsize(path) > 49 * 1024 * 1024:
+            mb = os.path.getsize(path) // 1048576
+            if direct_url:
+                _send_notice(
+                    chat_id,
+                    f"此视频 {mb}MB，超过 Telegram 限制，"
+                    "点下面按钮在浏览器打开并保存 ⬇️⬇️⬇️",
+                    _buttons(direct_url, orig_url))
+                sent += 1
+            else:
+                telegram.send_text(
+                    chat_id, f"文件 {mb}MB 超过 Telegram 机器人 50MB 上限，发不了原文件，需要我压缩或分段就说一声。")
+            continue
+        try:
+            r = telegram.call_multipart(
+                "sendVideo", {"chat_id": chat_id,
+                              "supports_streaming": "true",
+                              **({"caption": cap} if cap else {})},
+                "video", path, timeout=300)
+            vid = (r.get("result") or {}).get("video")
+            if vid:
+                cache_media.append({"type": "video", "file_id": vid["file_id"]})
+        except Exception:
+            telegram.send_document(chat_id, path, caption=cap)
+        sent += 1
+        cap = None
+    for path in others:
+        if os.path.getsize(path) > 49 * 1024 * 1024:
+            if direct_url:
+                _send_notice(
+                    chat_id,
+                    "此文件超过 Telegram 限制，点下面按钮打开保存 ⬇️",
+                    _buttons(direct_url, orig_url))
+                sent += 1
+            continue
+        telegram.send_document(chat_id, path, caption=cap)
+        sent += 1
+        cap = None
+    return sent, cache_media
+
+
+def _send_cached(chat_id, entry):
+    media = entry.get("media") or []
+    if not media:
+        return 0
+    cap = (entry.get("title") or "")[:900]
+    if len(media) == 1:
+        m = media[0]
+        method = "sendPhoto" if m["type"] == "photo" else "sendVideo"
+        key = "photo" if m["type"] == "photo" else "video"
+        telegram.call(method, {"chat_id": chat_id, key: m["file_id"],
+                               "caption": cap})
+        return 1
+    for i in range(0, len(media), 10):
+        batch = media[i:i + 10]
+        if len(batch) == 1:
+            m = batch[0]
+            method = "sendPhoto" if m["type"] == "photo" else "sendVideo"
+            key = "photo" if m["type"] == "photo" else "video"
+            telegram.call(method, {"chat_id": chat_id, key: m["file_id"]})
+        else:
+            telegram.call("sendMediaGroup", {
+                "chat_id": chat_id,
+                "media": json.dumps([
+                    {"type": m["type"], "media": m["file_id"],
+                     **({"caption": cap} if i == 0 and j == 0 else {})}
+                    for j, m in enumerate(batch)])})
+    return len(media)
+
+
+def _tg_embed(url, outdir):
+    """Telegram post link via public embed page: text + photo/video."""
+    import html as _html
+    m = re.match(r"https?://t\.me/(?:s/)?([A-Za-z0-9_]+)/(\d+)", url)
+    if not m:
+        raise RuntimeError("不是帖子链接，要带频道名和帖子号，如 t.me/频道/123")
+    embed = f"https://t.me/{m.group(1)}/{m.group(2)}?embed=1"
+    req = urllib.request.Request(embed, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        page = r.read().decode("utf-8", "ignore")
+    if "tgme_widget_message" not in page:
+        raise RuntimeError("这个频道关了网页预览或帖子不存在，"
+                           "要等 MTProto 通道（api_id）才能读")
+    text_m = re.search(
+        r'tgme_widget_message_text[^>]*>(.*?)</div>', page, re.S)
+    text = ""
+    if text_m:
+        text = _html.unescape(re.sub(r"<br\s*/?>", "\n",
+                                     re.sub(r"<[^>]+>", "", text_m.group(1))))
+    files = []
+    for i, vm in enumerate(re.findall(r'src="(https://[^"]+\.mp4[^"]*)"', page)):
+        files.append(_download(_html.unescape(vm),
+                               os.path.join(outdir, f"tgvideo{i}.mp4")))
+    photos = re.findall(r"background-image:url\('(https://[^']+)'\)", page)
+    # Last background is usually the channel avatar; drop duplicates.
+    seen = set()
+    for i, pm in enumerate(photos):
+        if pm in seen:
+            continue
+        seen.add(pm)
+        try:
+            files.append(_download(pm, os.path.join(outdir, f"tgimg{i}.jpg")))
+        except Exception:
+            pass
+    if not files and not text.strip():
+        raise RuntimeError("帖子里没找到文字或媒体（可能是文件/语音，"
+                           "要等 MTProto 通道）")
+    direct = None
+    vids_src = re.findall(r'src="(https://[^"]+\.mp4[^"]*)"', page)
+    if vids_src:
+        import html as _h2
+        direct = _h2.unescape(vids_src[0])
+    return text.strip(), files, direct
 
 
 def _run(chat_id, message_id, url, runtime_dir, log):
     t0 = time.time()
     outdir = os.path.join(runtime_dir, "outbox", f"parse-{message_id}")
     os.makedirs(outdir, exist_ok=True)
-    errors = []
-    engines = (["qiuyuantu", "parsehub"]
-               if any(_domain(url).endswith(d) for d in QIUYUANTU_FIRST)
-               else ["parsehub", "qiuyuantu"])
-    for engine in engines:
+    try:
+        telegram.send_text(chat_id, "🔗👀")
+    except Exception:
+        pass
+    cached = _cache_get(runtime_dir, _cache_key(url))
+    if cached:
         try:
-            if engine == "qiuyuantu":
+            n = _send_cached(chat_id, cached)
+            _send_notice(chat_id, f"⚡ 缓存秒回，{n} 个文件",
+                         _buttons(cached.get("direct_url"), url))
+            log(f"parse lane cache hit {url}")
+            return
+        except Exception:
+            pass
+    errors = []
+    if _domain(url) in ("t.me", "telegram.me"):
+        engines = ["tgembed"]
+    elif any(d in _domain(url) for d in ("douyin", "xiaohongshu", "xhslink")):
+        engines = ["parsehub", "qiuyuantu"]
+    elif _domain(url) == "mp.weixin.qq.com":
+        engines = ["parsehub", "qiuyuantu"]
+    elif any(_domain(url).endswith(d) for d in QIUYUANTU_FIRST):
+        engines = ["qiuyuantu", "parsehub"]
+    else:
+        engines = ["parsehub", "qiuyuantu"]
+    for engine in engines:
+        direct_url = None
+        audio_src = None
+        try:
+            if engine == "tgembed":
+                text, files, direct_url = _tg_embed(url, outdir)
+                title = (text + "\n\n▎Source\n" + url) if text else "▎Source\n" + url
+                if not files:
+                    telegram.send_text(chat_id, title[:3500])
+                    telegram.send_text(
+                        chat_id, f"✅ 读好了，纯文字帖，用时 {time.time()-t0:.0f} 秒")
+                    log(f"parse lane ok tgembed-text {url}")
+                    return
+            elif engine == "qiuyuantu":
                 resp = _qiuyuantu(url, outdir)
                 data = resp.get("data") or resp
                 title = data.get("title") or ""
+                author = (data.get("author") or {}).get("name")
+                if author:
+                    title = title + f"\n👤 {author}"
+                if data.get("notice"):
+                    title = title + f"\nℹ️ {data['notice']}"
+                title = title + "\n\n▎Source\n" + url
                 files = []
+                is_channels = data.get("source") == "wechat-channels"
+                referer = (data.get("video_headers") or {}).get("Referer")
                 fmts = data.get("formats") or []
                 vids = [f for f in fmts if f.get("url")]
+                if is_channels and data.get("video_url"):
+                    # Primary is H.264 (best phone compatibility); formats
+                    # holds only the H.265 backup. Skip the signed direct
+                    # link message and the cover image for channels.
+                    files.append(_download(
+                        data["video_url"],
+                        os.path.join(outdir, "video.mp4"),
+                        referer=referer))
+                    vids = []
                 if vids:
-                    # Bot API cap 50MB: best quality that fits.
+                    # 最高档直链挂按钮；文件只下载 50MB 内能发的档。
+                    top = max(vids, key=lambda f: f.get("height") or 0)
+                    direct_url = top["url"]
                     fits = [f for f in vids
                             if not f.get("filesize")
                             or f["filesize"] <= 45 * 1024 * 1024]
-                    best = max(fits or vids,
-                               key=lambda f: f.get("height") or 0)
-                    try:
+                    if fits:
+                        best = max(fits, key=lambda f: f.get("height") or 0)
+                        files.append(_download(
+                            best["url"], os.path.join(outdir, "video.mp4")))
+                        audio_src = files[-1]
+                    elif top.get("filesize"):
+                        # 已知超限：不下载，学 Douyin Downloader 给直链按钮。
+                        mb = top["filesize"] // 1048576
+                        aid = _register_audio(runtime_dir, direct_url, title)
+                        _send_notice(
+                            chat_id,
+                            (title or "解析好了")[:900]
+                            + f"\n\n此视频 {mb}MB，超过 Telegram 限制，"
+                            "点下面按钮在浏览器打开并保存 ⬇️⬇️⬇️",
+                            _buttons(direct_url, url, aid))
                         telegram.send_text(
                             chat_id,
-                            "⚡ 解析好了，直链先到（点开就能看）：\n"
-                            + best["url"])
-                    except Exception:
-                        pass
-                    files.append(_download(
-                        best["url"], os.path.join(outdir, "video.mp4")))
-                elif data.get("video_url"):
+                            f"✅ 解析好了，直链到手，用时 {time.time()-t0:.0f} 秒")
+                        log(f"parse lane ok oversize-direct {url}")
+                        return
+                    else:
+                        files.append(_download(
+                            top["url"], os.path.join(outdir, "video.mp4")))
+                        audio_src = files[-1]
+                elif data.get("video_url") and not files:
+                    if not is_channels:
+                        direct_url = data["video_url"]
                     files.append(_download(
                         data["video_url"],
-                        os.path.join(outdir, "video.mp4")))
-                for i, img in enumerate(data.get("images") or []):
-                    u = img.get("url") if isinstance(img, dict) else img
-                    if u:
-                        files.append(_download(
-                            u, os.path.join(outdir, f"img{i}.jpg")))
+                        os.path.join(outdir, "video.mp4"),
+                        referer=referer))
+                    audio_src = files[-1]
+                img_urls = [] if (is_channels and files) else [
+                    (img.get("url") if isinstance(img, dict) else img)
+                    for img in (data.get("images") or [])]
+                img_urls = [u for u in img_urls if u]
+                if img_urls:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=4) as ex:
+                        files += list(ex.map(
+                            lambda iu: _download(
+                                iu[1], os.path.join(outdir, f"img{iu[0]}.jpg")),
+                            enumerate(img_urls)))
                 if not files:
                     raise RuntimeError(f"no media in response: {str(data)[:200]}")
             else:
@@ -174,14 +527,33 @@ def _run(chat_id, message_id, url, runtime_dir, log):
                 if not info.get("ok"):
                     raise RuntimeError(info.get("error", "parse failed"))
                 title = info.get("title") or ""
+                content = (info.get("content") or "").strip()
+                if content and content not in title:
+                    title = title + "\n\n" + content
+                if info.get("raw_url"):
+                    title = title + "\n\n▎Source\n" + info["raw_url"]
                 files = info.get("files") or []
                 if not files:
                     raise RuntimeError("no files downloaded")
-            n = _send_files(chat_id, files, (title or "解析好了")[:900])
+                for f in files:
+                    if os.path.splitext(f)[1].lower() in (".mp4", ".mov", ".webm"):
+                        audio_src = f
+                        break
+            n, cache_media = _send_files(
+                chat_id, files, (title or "解析好了")[:900],
+                direct_url=direct_url, orig_url=url)
+            if cache_media:
+                _cache_put(runtime_dir, _cache_key(url),
+                           {"title": title or "", "media": cache_media,
+                            "direct_url": direct_url})
             if n == 0:
                 raise RuntimeError("media downloaded but none could be sent")
-            telegram.send_text(
-                chat_id, f"✅ 解析好了，{n} 个文件，用时 {time.time()-t0:.0f} 秒")
+            aid = (_register_audio(runtime_dir, audio_src or direct_url, title)
+                   if (audio_src or direct_url) else None)
+            _send_notice(
+                chat_id,
+                f"✅ 解析好了，{n} 个文件，用时 {time.time()-t0:.0f} 秒",
+                _buttons(direct_url, url, aid))
             log(f"parse lane ok {engine} {url} {time.time()-t0:.1f}s")
             return
         except Exception as e:  # noqa: BLE001
@@ -193,6 +565,20 @@ def _run(chat_id, message_id, url, runtime_dir, log):
 
 
 def attempt(runtime_dir, handled_path, chat_id, payload, log=lambda t: None):
+    if payload.get("kind") == "callback" and \
+            (payload.get("data") or "").startswith("paudio:"):
+        telegram.mark_handled(
+            f"{chat_id}:cb:{payload.get('callback_query_id')}", handled_path)
+        try:
+            telegram.call("answerCallbackQuery", {
+                "callback_query_id": payload.get("callback_query_id")})
+        except Exception:
+            pass
+        threading.Thread(
+            target=handle_audio_callback,
+            args=(runtime_dir, chat_id, payload["data"][7:], log),
+            daemon=True).start()
+        return True
     url = eligible(payload)
     if not url:
         return False
