@@ -325,6 +325,38 @@ def _send_files(chat_id, files, caption, direct_url=None, orig_url=None):
     return sent, cache_media
 
 
+def _real_files(files):
+    """展开目录，只留真实存在的非空文件（ParseHub 纯文字帖会回一个空目录）。"""
+    flat = []
+    for path in files or []:
+        if os.path.isdir(path):
+            for root, _d, names in os.walk(path):
+                flat += [os.path.join(root, n) for n in sorted(names)]
+        else:
+            flat.append(path)
+    return [f for f in flat if os.path.isfile(f) and os.path.getsize(f) > 0]
+
+
+def _text_body(title):
+    """去掉 Source 段和作者/提示行，剩下的才是爬到的正文。"""
+    body = re.split(r"\n\s*▎Source\s*\n", title or "")[0]
+    lines = [ln for ln in body.splitlines()
+             if not ln.strip().startswith(("👤", "ℹ️", "📐"))]
+    return "\n".join(lines).strip()
+
+
+def _send_text_chunks(chat_id, text, orig_url=None):
+    """纯文字结果分段发回，最后一块挂原始链接按钮。"""
+    text = (text or "").strip() or "解析好了"
+    chunks = [text[i:i + 3400] for i in range(0, len(text), 3400)]
+    for i, chunk in enumerate(chunks):
+        if i == len(chunks) - 1 and orig_url:
+            _send_notice(chat_id, chunk, _buttons(None, orig_url))
+        else:
+            telegram.send_text(chat_id, chunk)
+    return len(chunks)
+
+
 def _send_cached(chat_id, entry):
     media = entry.get("media") or []
     if not media:
@@ -401,7 +433,7 @@ def _tg_embed(url, outdir):
 
 def _run(chat_id, message_id, url, runtime_dir, log):
     t0 = time.time()
-    outdir = os.path.join(runtime_dir, "outbox", f"parse-{message_id}")
+    outdir = os.path.join(runtime_dir, "outbox", f"parse-{chat_id}-{message_id}-{int(time.time() * 1000)}")
     os.makedirs(outdir, exist_ok=True)
     try:
         telegram.send_text(chat_id, "🔗👀")
@@ -410,9 +442,16 @@ def _run(chat_id, message_id, url, runtime_dir, log):
     cached = _cache_get(runtime_dir, _cache_key(url))
     if cached:
         try:
-            n = _send_cached(chat_id, cached)
-            _send_notice(chat_id, f"⚡ 缓存秒回，{n} 个文件",
-                         _buttons(cached.get("direct_url"), url))
+            if cached.get("text_only"):
+                _send_text_chunks(chat_id, cached.get("title") or "", url)
+                telegram.send_text(chat_id, "⚡ 缓存秒回，纯文字")
+            else:
+                n = _send_cached(chat_id, cached)
+                if len(cached.get("title") or "") > 900:
+                    _send_text_chunks(
+                        chat_id, "📝 全文\n\n" + cached["title"], url)
+                _send_notice(chat_id, f"⚡ 缓存秒回，{n} 个文件",
+                             _buttons(cached.get("direct_url"), url))
             log(f"parse lane cache hit {url}")
             return
         except Exception:
@@ -428,6 +467,7 @@ def _run(chat_id, message_id, url, runtime_dir, log):
         engines = ["qiuyuantu", "parsehub"]
     else:
         engines = ["parsehub", "qiuyuantu"]
+    text_fallback = None
     for engine in engines:
         direct_url = None
         audio_src = None
@@ -448,6 +488,11 @@ def _run(chat_id, message_id, url, runtime_dir, log):
                 author = (data.get("author") or {}).get("name")
                 if author:
                     title = title + f"\n👤 {author}"
+                for _k in ("content", "description", "text", "desc"):
+                    _extra = str(data.get(_k) or "").strip()
+                    if _extra and _extra not in title:
+                        title = (title + "\n\n" + _extra).strip()
+                        break
                 if data.get("notice"):
                     title = title + f"\nℹ️ {data['notice']}"
                 title = title + "\n\n▎Source\n" + url
@@ -515,8 +560,7 @@ def _run(chat_id, message_id, url, runtime_dir, log):
                             lambda iu: _download(
                                 iu[1], os.path.join(outdir, f"img{iu[0]}.jpg")),
                             enumerate(img_urls)))
-                if not files:
-                    raise RuntimeError(f"no media in response: {str(data)[:200]}")
+                # 没媒体不立刻判失败：可能纯文字帖，交给下面文字兜底。
             else:
                 proc = subprocess.run(
                     [f"{HOME}/workspace/parse-hub-trial/venv/bin/python",
@@ -529,16 +573,26 @@ def _run(chat_id, message_id, url, runtime_dir, log):
                 title = info.get("title") or ""
                 content = (info.get("content") or "").strip()
                 if content and content not in title:
-                    title = title + "\n\n" + content
+                    title = (title + "\n\n" + content).strip()
                 if info.get("raw_url"):
                     title = title + "\n\n▎Source\n" + info["raw_url"]
                 files = info.get("files") or []
-                if not files:
-                    raise RuntimeError("no files downloaded")
+                # 空目录/没文件可能是纯文字帖，交给下面文字兜底。
                 for f in files:
                     if os.path.splitext(f)[1].lower() in (".mp4", ".mov", ".webm"):
                         audio_src = f
                         break
+            if not _real_files(files):
+                body = _text_body(title)
+                if body and "未返回可下载视频" not in body and \
+                        _domain(url) not in ("weixin.qq.com",
+                                             "channels.weixin.qq.com"):
+                    # 先记下文字、继续试下一个引擎拿媒体；
+                    # 全部引擎都没媒体时，文字就是最终结果。
+                    if not text_fallback or len(title) > len(text_fallback):
+                        text_fallback = title
+                    raise RuntimeError("no media, text kept as fallback")
+                raise RuntimeError("no media and no text in response")
             n, cache_media = _send_files(
                 chat_id, files, (title or "解析好了")[:900],
                 direct_url=direct_url, orig_url=url)
@@ -548,6 +602,8 @@ def _run(chat_id, message_id, url, runtime_dir, log):
                             "direct_url": direct_url})
             if n == 0:
                 raise RuntimeError("media downloaded but none could be sent")
+            if len(title or "") > 900:
+                _send_text_chunks(chat_id, "📝 全文\n\n" + title, url)
             aid = (_register_audio(runtime_dir, audio_src or direct_url, title)
                    if (audio_src or direct_url) else None)
             _send_notice(
@@ -559,6 +615,15 @@ def _run(chat_id, message_id, url, runtime_dir, log):
         except Exception as e:  # noqa: BLE001
             errors.append(f"{engine}: {e}")
             log(f"parse lane {engine} failed {url}: {e}")
+    if text_fallback:
+        _send_text_chunks(chat_id, text_fallback, url)
+        _cache_put(runtime_dir, _cache_key(url),
+                   {"title": text_fallback, "media": [],
+                    "direct_url": None, "text_only": True})
+        telegram.send_text(
+            chat_id, f"✅ 读好了，纯文字，用时 {time.time()-t0:.0f} 秒")
+        log(f"parse lane ok text-only {url}")
+        return
     telegram.send_text(
         chat_id, "这条没解析出来 😢\n" + "\n".join(errors)[:800]
         + "\n换完整分享链接再发我试试。")

@@ -22,7 +22,7 @@
 
 这个库不只是桥，还沉淀了两个可复刻的技能包，每个都有完整说明、照着跑清单和可运行代码：
 
-- **超大文件直链按钮** [skills/oversize-direct-link-buttons](skills/oversize-direct-link-buttons/SKILL.md)：Telegram 解析机器人遇到超过 50MB 的视频不判失败、不压缩，把源头直链做成「⬇️ 下载最高画质」按钮，带 🎵音频抽取和 🔗原始链接。`bot/` 是能照着跑的最小完整机器人，`engine/` 是基于 yt-dlp 的最小解析引擎，测试在 `tests/test_direct_buttons.py`。
+- **超大文件直链按钮** [skills/oversize-direct-link-buttons](skills/oversize-direct-link-buttons/SKILL.md)：Telegram 解析机器人遇到超过 50MB 的视频不判失败、不压缩，把源头直链做成「⬇️ 下载最高画质」按钮，带 🎵音频抽取和 🔗原始链接。`bot/` 是能照着跑的最小完整机器人，`engine/` 是基于 yt-dlp 的最小解析引擎，测试在 `tests/test_direct_buttons.py`。纯文字链接（没照片只有文字）也把文字爬出来发回，见 [docs/纯文字链接解析.md](docs/纯文字链接解析.md)，测试在 `tests/test_text_only_parse.py`。
 - **好回答萃卦记录本** [skills/cui-gua-record-book](skills/cui-gua-record-book/SKILL.md)：暗号 45 把好回答原样聚起来翻阅复用。`app/index.html` 是单文件网页版，下载双击就能用；复刻包和增强功能规格在同目录。
 
 中文长文索引见 [docs/README.md](docs/README.md)。

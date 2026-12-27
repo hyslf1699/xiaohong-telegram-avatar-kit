@@ -236,3 +236,13 @@ main.py（主程序）+ parse_lane.py（解析流水线）+ tg.py（Bot API 客�
 Token 只读环境变量 BOT_TOKEN；第一个 /start 的人成为主人。
 解析引擎需自备求原图本地服务或 ParseHub，接口格式与换引擎方法
 写在 bot/README.md。整包已过语法编译与按钮/缓存键单测。
+
+## 纯文字链接（2026-12-28 补）
+
+链接没有照片/视频、只有文字时也不能判失败：
+没媒体先记文字兜底（`text_fallback`），继续试下一个引擎；
+全部没媒体就把文字分段发回（`_send_text_chunks`）并缓存
+`text_only`。空目录用 `_real_files` 识别，正文用
+`_text_body` 拆。原理、改动清单和验证方法见
+[docs/纯文字链接解析.md](../../docs/纯文字链接解析.md)，
+测试在 `tests/test_text_only_parse.py`。
