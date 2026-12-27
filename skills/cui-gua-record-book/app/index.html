@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="celadon">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>好回答萃卦记录本</title>
+<style>
+:root{--radius:14px;--seal:#b03a2e}
+[data-theme=celadon]{--bg:#eef3ee;--card:#fbfdfb;--ink:#24352a;--muted:#6b7d6f;--line:#d8e2d8;--accent:#3f7a5c;--gold:#a98a3f}
+[data-theme=sakura]{--bg:#fbf1f3;--card:#fffafb;--ink:#40262e;--muted:#8a6a72;--line:#ecd6dc;--accent:#c25e7c;--gold:#a98a3f}
+[data-theme=ink]{--bg:#eceff2;--card:#fbfcfd;--ink:#232a33;--muted:#68737f;--line:#d5dce3;--accent:#3d5a73;--gold:#a98a3f}
+[data-theme=amber]{--bg:#f7f0e2;--card:#fffdf7;--ink:#3d3120;--muted:#857252;--line:#e7dbc2;--accent:#a8742c;--gold:#8a6d2f}
+[data-theme=violet]{--bg:#f1eef7;--card:#fcfaff;--ink:#322a44;--muted:#766d8a;--line:#ddd5ec;--accent:#6d5aa8;--gold:#a98a3f}
+[data-theme=mist]{--bg:#eef1f1;--card:#fbfcfc;--ink:#2a3333;--muted:#6e7c7c;--line:#d9e0e0;--accent:#4d7a7a;--gold:#a98a3f}
+[data-theme=night]{--bg:#1d2126;--card:#262b31;--ink:#e8e4da;--muted:#9aa3ab;--line:#3a4149;--accent:#7fb69a;--gold:#c9a959}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);
+font-family:"Songti SC","Noto Serif SC",serif;font-size:16px;line-height:1.7}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 80px}
+header{display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:14px}
+.seal{width:36px;height:36px;border-radius:4px;background:var(--seal);color:#fff;
+display:flex;align-items:center;justify-content:center;font-size:20px;transform:rotate(3deg);flex:none}
+h1{font-size:22px;margin:0;font-weight:600}
+.sub{color:var(--gold);font-size:12px;letter-spacing:.2em}
+.rule{color:var(--muted);font-size:13px;margin:14px 0}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+input,textarea,select{font:inherit;color:var(--ink);background:var(--card);
+border:1px solid var(--line);border-radius:var(--radius);padding:8px 12px}
+input[type=search]{flex:1;min-width:160px}
+button{font:inherit;cursor:pointer;background:var(--card);color:var(--ink);
+border:1px solid var(--line);border-radius:var(--radius);padding:8px 14px}
+button:hover{border-color:var(--accent);color:var(--accent)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+padding:16px;margin:12px 0;cursor:pointer}
+.card h2{font-size:18px;margin:0 0 4px}
+.meta{color:var(--muted);font-size:13px}
+.summary{color:var(--muted);font-size:14px;margin-top:6px}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:999px;
+padding:0 10px;font-size:12px;color:var(--accent);margin-right:6px;cursor:pointer}
+mark{background:var(--gold);color:#fff;border-radius:3px;padding:0 2px}
+.body{white-space:pre-wrap;word-break:break-word}
+.hidden{display:none}
+dialog{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);color:var(--ink);width:min(640px,92vw)}
+dialog label{display:block;margin:10px 0 4px;font-size:13px;color:var(--muted)}
+dialog input,dialog textarea{width:100%}
+.fab{position:fixed;right:20px;bottom:24px;width:36px;height:36px;border-radius:50%;
+display:flex;align-items:center;justify-content:center;padding:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><div class="seal">萃</div><div>
+<h1>好回答萃卦记录本</h1><div class="sub">萃者聚也 · 45</div></div></header>
+<p class="rule">夸一句好、说「记录下来」或发暗号 45，好回答就原样聚到这里，像翻日记本一样沿时间线保存、翻阅、复用。</p>
+<div class="bar">
+<input type="search" id="q" placeholder="搜索标题、要领、原文">
+<button id="addBtn">＋ 新增</button><button id="randomBtn">随机翻</button>
+<button id="themeBtn">换色</button><button id="trashBtn">回收站</button>
+<button id="exportBtn">导出</button><button id="importBtn">导入</button>
+<input type="file" id="importFile" accept=".json,.md" class="hidden">
+</div>
+<div id="tagbar" class="bar"></div>
+<main id="list"></main>
+<main id="detail" class="hidden"></main>
+</div>
+<button class="fab hidden" id="backBtn" title="返回">←</button>
+<dialog id="editDlg"><form method="dialog">
+<label>标题</label><input id="fTitle">
+<label>日期</label><input id="fDate" type="date">
+<label>要领（一句话）</label><input id="fSummary">
+<label>标签（逗号分隔）</label><input id="fTags">
+<label>原文（原样保留）</label><textarea id="fBody" rows="12"></textarea>
+<div class="bar"><button id="saveBtn" value="save">保存</button>
+<button formmethod="dialog">取消</button></div>
+</form></dialog>
+<script>
+"use strict";
+const THEMES=["celadon","sakura","ink","amber","violet","mist","night"];
+const $=id=>document.getElementById(id);
+let records=JSON.parse(localStorage.getItem("cui-records")||"[]");
+let theme=localStorage.getItem("cui-theme")||"celadon";
+let view="list",editingId=null,tagFilter="";
+document.documentElement.dataset.theme=theme;
+function save(){localStorage.setItem("cui-records",JSON.stringify(records));}
+function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
+function hl(s,q){s=esc(s);if(!q)return s;return s.split(esc(q)).join("<mark>"+esc(q)+"</mark>");}
+function alive(){return records.filter(r=>!r.deleted_at);}
+function render(){
+  const q=$("q").value.trim();
+  $("detail").classList.add("hidden");$("list").classList.remove("hidden");
+  $("backBtn").classList.add("hidden");
+  const tags=[...new Set(alive().flatMap(r=>r.tags||[]))];
+  $("tagbar").innerHTML=tags.map(t=>'<span class="tag" data-tag="'+esc(t)+'">'+esc(t)+"</span>").join("");
+  document.querySelectorAll("[data-tag]").forEach(el=>el.onclick=()=>{
+    tagFilter=tagFilter===el.dataset.tag?"":el.dataset.tag;render();});
+  let rows=view==="trash"?records.filter(r=>r.deleted_at):alive();
+  if(tagFilter)rows=rows.filter(r=>(r.tags||[]).includes(tagFilter));
+  if(q)rows=rows.filter(r=>(r.title+r.summary+r.body).includes(q));
+  rows=[...rows].sort((a,b)=>(b.favorite-a.favorite)||(b.id-a.id));
+  $("list").innerHTML=rows.length?rows.map(r=>
+    '<article class="card" data-id="'+r.id+'"><h2>'+(r.favorite?"★ ":"")+
+    hl(r.title,q)+'</h2><div class="meta">第'+r.id+"条 · "+esc(r.date)+"</div>"+
+    '<div class="summary">'+hl(r.summary,q)+"</div>"+
+    (r.tags||[]).map(t=>'<span class="tag">'+esc(t)+"</span>").join("")+"</article>"
+  ).join(""):'<p class="rule">还没有记录，点「＋ 新增」记第一条。</p>';
+  document.querySelectorAll(".card").forEach(el=>el.onclick=()=>show(+el.dataset.id));
+}
+function show(id){
+  const r=records.find(x=>x.id===id);if(!r)return;
+  $("list").classList.add("hidden");$("detail").classList.remove("hidden");
+  $("backBtn").classList.remove("hidden");
+  const trash=!!r.deleted_at;
+  $("detail").innerHTML='<article class="card" style="cursor:default"><h2>'+esc(r.title)+
+  '</h2><div class="meta">第'+r.id+"条 · "+esc(r.date)+"</div>"+
+  '<p class="summary">'+esc(r.summary)+'</p><hr style="border-color:var(--line)">'+
+  '<div class="body">'+esc(r.body)+"</div>"+
+  '<div class="bar"><button id="copyBtn">复制原文</button>'+
+  '<button id="favBtn">'+(r.favorite?"取消收藏":"收藏置顶")+"</button>"+
+  (trash?'<button id="restoreBtn">恢复</button><button id="purgeBtn">彻底删除</button>'
+        :'<button id="editBtn">编辑</button><button id="delBtn">删除</button>')+
+  "</div></article>";
+  $("copyBtn").onclick=()=>navigator.clipboard.writeText(r.body);
+  $("favBtn").onclick=()=>{r.favorite=!r.favorite;save();show(id);};
+  if(trash){
+    $("restoreBtn").onclick=()=>{r.deleted_at=null;save();view="list";render();};
+    $("purgeBtn").onclick=()=>{if(confirm("彻底删除这一条？不可恢复。")){
+      records=records.filter(x=>x.id!==id);save();view="trash";render();}};
+  }else{
+    $("editBtn").onclick=()=>openEdit(r);
+    $("delBtn").onclick=()=>{r.deleted_at=new Date().toISOString();save();render();};
+  }
+}
+function openEdit(r){
+  editingId=r?r.id:null;
+  $("fTitle").value=r?r.title:"";$("fSummary").value=r?r.summary:"";
+  $("fBody").value=r?r.body:"";$("fTags").value=r?(r.tags||[]).join(","):"";
+  $("fDate").value=r?r.date:new Date().toISOString().slice(0,10);
+  $("editDlg").showModal();
+}
+$("saveBtn").onclick=e=>{
+  e.preventDefault();
+  const data={title:$("fTitle").value.trim()||"未命名",date:$("fDate").value,
+    summary:$("fSummary").value.trim(),body:$("fBody").value,
+    tags:$("fTags").value.split(/[,，]/).map(s=>s.trim()).filter(Boolean)};
+  if(editingId){Object.assign(records.find(r=>r.id===editingId),data);}
+  else{const id=records.reduce((m,r)=>Math.max(m,r.id),0)+1;
+    records.push({id,favorite:false,deleted_at:null,...data});}
+  save();$("editDlg").close();view="list";render();
+};
+$("addBtn").onclick=()=>openEdit(null);
+$("q").oninput=render;
+$("backBtn").onclick=render;
+$("trashBtn").onclick=()=>{view=view==="trash"?"list":"trash";render();};
+$("randomBtn").onclick=()=>{const a=alive();if(a.length)show(a[Math.floor(Math.random()*a.length)].id);};
+$("themeBtn").onclick=()=>{theme=THEMES[(THEMES.indexOf(theme)+1)%THEMES.length];
+  document.documentElement.dataset.theme=theme;localStorage.setItem("cui-theme",theme);};
+$("exportBtn").onclick=()=>{
+  const blob=new Blob([JSON.stringify(records,null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+  a.download="萃卦记录本备份.json";a.click();};
+$("importBtn").onclick=()=>$("importFile").click();
+$("importFile").onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  f.text().then(t=>{records=JSON.parse(t);save();render();});};
+render();
+</script>
+</body>
+</html>

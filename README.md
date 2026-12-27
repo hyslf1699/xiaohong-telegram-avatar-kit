@@ -18,6 +18,15 @@
 
 ![架构图：Telegram 消息经桥分流到豆包秒回、解析流水线、小红本体](docs/architecture.svg)
 
+## 技能包（读到就能用）
+
+这个库不只是桥，还沉淀了两个可复刻的技能包，每个都有完整说明、照着跑清单和可运行代码：
+
+- **超大文件直链按钮** [skills/oversize-direct-link-buttons](skills/oversize-direct-link-buttons/SKILL.md)：Telegram 解析机器人遇到超过 50MB 的视频不判失败、不压缩，把源头直链做成「⬇️ 下载最高画质」按钮，带 🎵音频抽取和 🔗原始链接。`bot/` 是能照着跑的最小完整机器人，`engine/` 是基于 yt-dlp 的最小解析引擎，测试在 `tests/test_direct_buttons.py`。
+- **好回答萃卦记录本** [skills/cui-gua-record-book](skills/cui-gua-record-book/SKILL.md)：暗号 45 把好回答原样聚起来翻阅复用。`app/index.html` 是单文件网页版，下载双击就能用；复刻包和增强功能规格在同目录。
+
+中文长文索引见 [docs/README.md](docs/README.md)。
+
 ---
 
 **Measured, not promised:** first signal (👀 + live thinking draft) median **0.77s** on the maintainer's live install (n=13, p95 0.90s); wake latency mean **2.37s → 0.18s** (p95 4.76s → 0.70s, simulated 5s hook scheduler); **931 tests**; duplicate-suppressed final delivery; crash recovery **600/1800s by default, ~30s with opt-in tuning**. Arabic, English and Persian complete (74/74 each).
