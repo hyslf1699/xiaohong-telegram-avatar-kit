@@ -51,6 +51,7 @@ display:flex;align-items:center;justify-content:center;padding:0}
 <header><div class="seal">萃</div><div>
 <h1>好回答萃卦记录本</h1><div class="sub">萃者聚也 · 45</div></div></header>
 <p class="rule">夸一句好、说「记录下来」或发暗号 45，好回答就原样聚到这里，像翻日记本一样沿时间线保存、翻阅、复用。</p>
+<p class="rule" id="dataWarn">⚠️ 数据安全：记录只存在本机浏览器（localStorage），清缓存、换浏览器或换设备会丢。请定期点「导出」备份，恢复时用「导入」。</p>
 <div class="bar">
 <input type="search" id="q" placeholder="搜索标题、要领、原文">
 <button id="addBtn">＋ 新增</button><button id="randomBtn">随机翻</button>
@@ -162,6 +163,7 @@ $("importFile").onchange=e=>{
   const f=e.target.files[0];if(!f)return;
   f.text().then(t=>{records=JSON.parse(t);save();render();});};
 render();
+if(!localStorage.getItem("cui-warned")){localStorage.setItem("cui-warned","1");setTimeout(()=>alert("欢迎使用萃卦记录本单文件版。\n数据只存在本机浏览器，清缓存会丢。\n请定期点「导出」备份。"),300);}
 </script>
 </body>
 </html>

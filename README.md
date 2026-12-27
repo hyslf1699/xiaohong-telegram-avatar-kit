@@ -27,6 +27,14 @@
 
 中文长文索引见 [docs/README.md](docs/README.md)。
 
+## 先看这里（新人三步）
+
+1. **看演示说明**：[docs/演示说明.md](docs/演示说明.md) —— 先看效果长什么样（示意表，真实截图待补），再决定用不用。
+2. **选技能包**：解析机器人超限按钮看 [skills/oversize-direct-link-buttons](skills/oversize-direct-link-buttons/SKILL.md)；好回答记录本看 [skills/cui-gua-record-book](skills/cui-gua-record-book/SKILL.md)。
+3. **照 README 跑**：机器人整包照 [bot/README.md](skills/oversize-direct-link-buttons/bot/README.md) 从零跑；记录本下载 `app/index.html` 双击即用。
+
+> 说明：上面是中文导览（技能包与上手入口），下面是原项目英文说明（桥的完整功能与安装）。两部分是同一个库：中文部分是后沉淀的技能包，英文部分是桥本体，项目名称不变。
+
 ---
 
 **Measured, not promised:** first signal (👀 + live thinking draft) median **0.77s** on the maintainer's live install (n=13, p95 0.90s); wake latency mean **2.37s → 0.18s** (p95 4.76s → 0.70s, simulated 5s hook scheduler); **931 tests**; duplicate-suppressed final delivery; crash recovery **600/1800s by default, ~30s with opt-in tuning**. Arabic, English and Persian complete (74/74 each).

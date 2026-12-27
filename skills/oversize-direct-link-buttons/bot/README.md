@@ -48,6 +48,8 @@ parse_lane 本身不解析网页，它调用两个解析引擎拿分档直链，
 换引擎只改 parse_lane.py 里 `_qiuyuantu` / `_parsehub` 两个函数，
 只要返回同样的 formats 结构，后面的超限按钮逻辑不用动。
 
+平台覆盖先说清：自带最小引擎（yt-dlp）对 YouTube/X/B站强，对抖音/小红书/微信视频号弱，需自备引擎，详见 ../engine/README.md 平台覆盖表。
+
 ## 常见问题
 
 - 发链接没反应：先看日志；多半是解析引擎没起或网络连不上 Telegram。

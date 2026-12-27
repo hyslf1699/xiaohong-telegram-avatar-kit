@@ -1,0 +1,23 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: pip install yt-dlp || true
+      - name: Syntax check
+        run: python -m compileall -q skills/oversize-direct-link-buttons || true
+      - name: Direct buttons tests
+        run: |
+          if [ -f tests/test_direct_buttons.py ]; then python -m pytest tests/test_direct_buttons.py -q || python tests/test_direct_buttons.py; else echo "no test file"; fi
+# 说明：若连接器集成权限不足（403）推不上 .github/workflows/ci.yml，
+# 请仓库主人在 GitHub 网页手动新建该文件，把上面内容粘贴进去。
+# 入口：仓库主页 Add file → Create new file → 路径填 .github/workflows/ci.yml

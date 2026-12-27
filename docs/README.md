@@ -1,5 +1,7 @@
 # 中文文档索引
 
+- [演示说明（示意，真实截图待补）](演示说明.md)
+
 - [超大文件直链按钮：原理与复刻方法](../超大文件直链按钮-原理与复刻方法-20261227.md)
 - [技能包：超大文件直链按钮](../skills/oversize-direct-link-buttons/SKILL.md)
 - [技能包：好回答萃卦记录本](../skills/cui-gua-record-book/SKILL.md)
