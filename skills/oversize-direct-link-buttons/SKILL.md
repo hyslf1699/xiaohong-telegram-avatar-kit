@@ -226,3 +226,13 @@ if payload.get("kind") == "callback" and \
 1. 已知超限时为什么不下载？（省____和____）
 2. 音频按钮为什么只带短 id 不带直链？（callback_data 上限____字节）
 3. 哪种直链不能挂下载按钮？（带____且需要____的，如视频号）
+
+## 可运行整包（bot/ 目录，2026-12-27 补齐）
+
+技能包内 `bot/` 是能照着跑的最小完整机器人：
+main.py（主程序）+ parse_lane.py（解析流水线）+ tg.py（Bot API 客户端）
++ sph_gears.py（视频号比档）+ supervisor.py（守候自愈）
++ start.sh/stop.sh + README.md（从零跑清单）。
+Token 只读环境变量 BOT_TOKEN；第一个 /start 的人成为主人。
+解析引擎需自备求原图本地服务或 ParseHub，接口格式与换引擎方法
+写在 bot/README.md。整包已过语法编译与按钮/缓存键单测。
