@@ -27,9 +27,20 @@
 
 中文长文索引见 [docs/README.md](docs/README.md)。
 
+
+### 效果图（好回答萃卦记录本介绍 PPT 导出）
+
+| 封面 | 列表卡片 | 七套配色 |
+|---|---|---|
+| <img src="docs/images/record-book-cover.svg" width="260"> | <img src="docs/images/record-book-list.svg" width="260"> | <img src="docs/images/record-book-themes.svg" width="260"> |
+| 青瓷绿（默认） | 夜墨 | 作者与结尾 |
+| <img src="docs/images/theme-qingci.svg" width="260"> | <img src="docs/images/theme-yemo.svg" width="260"> | <img src="docs/images/record-book-ending.svg" width="260"> |
+
+> 图片来源：作者小权（赫权 insider）《好回答萃卦记录本》介绍 PPT（字体统一版）导出页，界面为按真实代码重绘、示例文字虚构。更多见 [docs/演示说明.md](docs/演示说明.md)。
+
 ## 先看这里（新人三步）
 
-1. **看演示说明**：[docs/演示说明.md](docs/演示说明.md) —— 先看效果长什么样（示意表，真实截图待补），再决定用不用。
+1. **看演示说明**：[docs/演示说明.md](docs/演示说明.md) —— 先看效果长什么样（记录本 PPT 效果图 + 机器人按钮示意表），再决定用不用。
 2. **选技能包**：解析机器人超限按钮看 [skills/oversize-direct-link-buttons](skills/oversize-direct-link-buttons/SKILL.md)；好回答记录本看 [skills/cui-gua-record-book](skills/cui-gua-record-book/SKILL.md)。
 3. **照 README 跑**：机器人整包照 [bot/README.md](skills/oversize-direct-link-buttons/bot/README.md) 从零跑；记录本下载 `app/index.html` 双击即用。
 
